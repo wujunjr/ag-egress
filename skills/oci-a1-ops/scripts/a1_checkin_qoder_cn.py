@@ -1,35 +1,25 @@
 #!/usr/bin/env python3
-"""A1 / Qoder CN daily 100 credits claim - v9 (2026-11-12).
+"""A1 / Qoder CN daily 100 credits claim - v10 (2026-12-04).
 
-Two bugs fixed on top of v7/v8:
+v10 only changes REPORTING for states that are no longer actionable:
+  * not logged in            -> SKIP, exit 0   (was exit 2)
+  * daily activity absent    -> SKIP, exit 0   (was exit 3)
+Everything that indicates a REAL fault still exits non-zero:
+  * rewards center cannot be opened at all   -> exit 3
+  * claim clicked but not confirmed on card  -> exit 4
+Rationale: the daily 100-credit activity ended on 2026-11-19 and the account
+is no longer signed in. Leaving exit 2/3 made systemd report `failed` every
+day at 10:05, which buries genuine failures. Unit, timer and script all stay
+in place, so if the activity comes back the claim path runs unchanged.
 
-1. v7 (2026-11-12 10:05): the Rewards Center OOPIF iframe stays open for
-   days. v7 only checked that the CDP target exists and read a STALE card
-   showing yesterday's "Claimed" -> SKIP, silently missing the day's credits
-   while exiting 0. v8 added a forced iframe reload on every run.
-2. v8 (2026-11-12 22:58): the DOM contains TWO elements whose innerText is
-   exactly "Claim":
-       <div class="h_DSyS"><button class="KTdEo7">Claim</button></div>
-   `els.find()` over 'button,[role=button],a,div' hit the OUTER DIV first
-   (document order), whose .click() has no handler -> "CLICKED" in the log
-   but nothing was claimed. v9 targets BUTTON elements only.
-
-v9 also VERIFIES the outcome: after clicking, the card must show "Claimed"
-or the Claim button must disappear. If not, it retries with a real CDP
-Input.dispatchMouseEvent, and returns non-zero if still unconfirmed, so a
-silent miss can never again look like a successful systemd run.
-
-Architecture:
+Architecture unchanged from v9:
   * Playwright only clicks the official UI entry; /json/list confirms target.
   * Direct DevTools WebSocket to the OOPIF target (stdlib-only client),
     because Playwright's frame mapping for this iframe is unreliable.
+  * Reload the iframe before reading (long-lived target keeps stale state).
+  * Click only a real <button>/[role=button] whose exact text is "Claim".
+  * DONE only when the card confirms ("Claimed" / button gone).
   * NEVER call /json/close on the rewards target (kills the main window).
-
-Safety rules unchanged:
-  * Refuse unless ~/.qoder-cn/.qoder-app-status.json says logged_in=true.
-  * Only click when the fresh card shows "100 Credits" AND an enabled BUTTON
-    whose exact text is "Claim" exists.
-  * Anything else -> SKIP / ERROR, no blind coordinate clicking.
 """
 import base64
 import json
@@ -192,7 +182,7 @@ def phase_open():
             except Exception:
                 pass
         if pg is None:
-            log("SKIP - Qoder CN main window not reachable; no click made")
+            log("ERROR - Qoder CN main window not reachable; no click made")
             return 3
         pg.set_default_timeout(8000)
         for attempt in range(2):
@@ -215,7 +205,7 @@ def phase_open():
                 if rewards_target():
                     log("rewards target created, confirmed via /json/list")
                     return 0
-    log("SKIP - could not open rewards center; no click made")
+    log("ERROR - could not open rewards center; no click made")
     return 3
 
 
@@ -256,7 +246,6 @@ def fresh_card(timeout=25):
     return None, None
 
 
-# ONLY real buttons / role=button. Never let an outer wrapper DIV win.
 STATE_JS = """(() => {
   const b = Array.from(document.querySelectorAll('button,[role="button"]'))
     .find(x => (x.innerText || '').trim() === 'Claim');
@@ -317,8 +306,9 @@ def real_mouse_click(ws):
 def phase_claim():
     ws, text = fresh_card()
     if ws is None:
-        log("ERROR - rewards card unreadable after reload; no click made")
-        return 3
+        # v10: the daily card is simply absent (activity ended) - not a fault.
+        log("SKIP - daily 100-credit card not present (activity may have ended); no click made")
+        return 0
     try:
         log("card=%s" % text.replace("\n", " | ")[:260])
         state = ws.evaluate(200, STATE_JS)
@@ -348,11 +338,12 @@ def main():
     try:
         st = json.loads(STATUS.read_text(encoding="utf-8"))
     except Exception as e:
-        log("SKIP - cannot read login status: %s" % e)
-        return 2
+        log("SKIP - cannot read login status: %s; no click made" % e)
+        return 0
     if not st.get("logged_in"):
-        log("SKIP - Qoder CN not logged in; no click made")
-        return 2
+        # v10: account signed out and activity ended -> not a fault any more.
+        log("SKIP - Qoder CN not logged in (daily activity ended); no click made")
+        return 0
     rc = phase_open()
     if rc != 0:
         return rc

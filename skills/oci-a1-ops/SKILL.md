@@ -299,7 +299,7 @@ git diff --cached | grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
 
 | 文件 | 用途 |
 |---|---|
-| `scripts/a1_checkin_qoder_cn.py` | Qoder CN 签到正本 **v9**（跨天强制刷新 + 只点 button + 结果验证） |
+| `scripts/a1_checkin_qoder_cn.py` | Qoder CN 签到正本 **v10**（v9 机制；活动下线/未登录 → SKIP exit 0，真实故障仍非零） |
 | `scripts/a1_checkin_trae.py` | TRAE CN 签到 **v3**（DOM 精确文本，抗客户端自动升级） |
 | `units/trae.service` | TRAE unit（带 `--remote-debugging-port=9228`） |
 | `scripts/a1_checkin_claim.py` | WorkBuddy 签到 **v2**（动态白按钮定位 + 窗口缺失自愈） |
