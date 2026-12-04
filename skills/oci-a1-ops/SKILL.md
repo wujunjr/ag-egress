@@ -87,22 +87,40 @@ timer 没跑 / 报 failed
   否则 TRAE 的引导弹窗会盖住侧栏，毁掉 08:05 的截图
 - **绝不盲点**：右侧 `Try Buddy Apps` 和 `Sign out` 就在附近
 
-### 2.2 TRAE CN（模态弹窗是头号杀手）
+### 2.2 TRAE CN（客户端会自动升级，别再用像素坐标）
 
-判据：账号菜单里 `Check in` 黑按钮框 `(211,361)-(281,390)` 暗像素比 ≥0.40 → 点 `(245,377)`。
+⚠️ TRAE 会自动升级：2026-12 时从 `2.3.100185` 跳到 **1.107.1**（solo-lite 界面），
+旧版像素 guard（账号区 `(101,766)`、`Check in` 黑按钮框 `(211,361)-(281,390)`
+暗像素比 ≥0.40）**一次性全废** —— 11-27 到 12-04 连续 8 天
+`checkin_before=0.010 → SKIP`，systemd 每天 `Finished` 但没领到。
 
-⚠️ 促销/引导模态框会盖住左下角账号区，导致点 `(101,766)` 完全无效，
-日志表现为 `SKIP - no black Check in button (already claimed or UI changed)`。
-**这个 SKIP 不等于已领**（实测补领后拿到 `checkin_credits/claim 200 OK`）。
+**v3 用 DOM 精确文本**（`scripts/a1_checkin_trae.py`）。TRAE unit 已加
+`--remote-debugging-port=9228`（见 `units/trae.service`），主窗口是 URL 含
+`solo` 的页面（`solo-lite.html`）。账号菜单是普通 DOM 面板：
 
-修法（脚本 `scripts/a1_checkin_trae_v2.py`）：
+```
+青衣 / Free / 2,900
+Upgrade Plan
+Daily check-in: 100 credits      ← 活动还在就靠这行确认
+Upgrade: +100 credits daily
+Check in  (未签，enabled)   /   Checked in  (已签，disabled)
+Invite Friends… / Manage Account / Message / Language / Theme / Hide Pet
+Settings / Report Issue / Log Out
+```
 
-1. `xdotool key Escape` 关模态
-2. 暗像素比检测黑横幅 `(430,185)-(850,360)`，阈值 0.50，兜底点 X `(847,202)`
-3. 打开账号菜单后仍未出现黑按钮 → 一次受控重试，然后放弃并 SKIP
+流程：
 
-**服务端回执最硬**：TRAE 日志出现 `/checkin_credits/claim 200 OK` 才算真领到，
-像素变灰只是旁证。
+1. `Escape` 关掉可能的升级/促销模态（新版会弹「Upgrade Benefits」）
+2. 账号按钮 = **两行文本且第二行是套餐名**（`Free|Pro|Pro+|Lite|Ultra|Team`），
+   排除含 `Log Out / Upgrade / Settings / Report / Manage / Invite / IDE` 的候选
+3. 点开菜单，**必须**看到 `Daily check-in` 或 `Check in` / `Checked in` 才算打开成功，
+   否则 `Escape` 换下一个候选
+4. 状态机：文本恰为 `Check in` 且未禁用 → 点击；`Checked in` / 禁用 / 没有 → SKIP
+5. 点击后轮询，**按钮变成 `Checked in` 才报 DONE**，仍是 `Check in` 就非零退出
+
+**服务端回执最硬**：TRAE 日志出现 `/checkin_credits/claim 200 OK` 才算真领到。
+
+🔴 菜单里 `Upgrade Plan`、`Log Out` 就在签到按钮上下，**只按精确文本 `Check in` 点**。
 
 ### 2.3 Qoder CN（跨域 iframe，最容易走歪）
 
@@ -282,7 +300,8 @@ git diff --cached | grep -nE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
 | 文件 | 用途 |
 |---|---|
 | `scripts/a1_checkin_qoder_cn.py` | Qoder CN 签到正本 **v9**（跨天强制刷新 + 只点 button + 结果验证） |
-| `scripts/a1_checkin_trae_v2.py` | TRAE CN 签到（含模态弹窗处理与受控重试） |
+| `scripts/a1_checkin_trae.py` | TRAE CN 签到 **v3**（DOM 精确文本，抗客户端自动升级） |
+| `units/trae.service` | TRAE unit（带 `--remote-debugging-port=9228`） |
 | `scripts/a1_checkin_claim.py` | WorkBuddy 签到 **v2**（动态白按钮定位 + 窗口缺失自愈） |
 | `scripts/a1_gui_watchdog.sh` | Xvfb 重启后自愈三个 GUI 客户端（时间戳判据 + 窗口检查） |
 | `units/gui-watchdog.service` / `.timer` | 看门狗的 systemd **user** unit（每 30 min + 开机 5 min） |

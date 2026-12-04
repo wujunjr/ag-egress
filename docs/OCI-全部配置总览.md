@@ -194,7 +194,7 @@ ingress 白名单逐个放过（漏一个，前端就卡在 pending / 404）：
 | unit | 版本 | 状态 | 说明 |
 |---|---|---|---|
 | `workbuddy.service` | WorkBuddy **CN** 5.6.2 | active | 官方 Linux ARM64 deb |
-| `trae.service` | TRAE **CN** 2.3.100185 | active | 官方 Linux ARM64 deb |
+| `trae.service` | TRAE **CN** 1.107.1（**会自动升级**） | active | 官方 Linux ARM64 deb；unit 带 `--remote-debugging-port=9228` |
 | `qoder-cn.service` | Qoder **CN** 0.5.7 | active | 带 `--remote-debugging-port=9227` |
 | `qoder.service` | Qoder **国际版** | **failed / 停用（留档不删）** | 曾误装，与 CN 账号/权益/移动端都不匹配 |
 | `QoderWake.service` | — | active | `127.0.0.1:19820`，连 `openapi.qoder.sh` |
@@ -297,15 +297,15 @@ Navidrome 常驻但 0 首，源目录已定位。用户明确「暂时不着急�
 | 客户端 | 判据 | 点击 |
 |---|---|---|
 | WorkBuddy | **v2 动态定位**：左下区域 `(30,620)-(340,770)` 滑窗扫描 98×28 白色矩形，白像素比 ≥0.35 | 命中框中心；点后同框白像素比减半才算 `DONE`。窗口消失则先重启 `workbuddy.service` 再找 |
-| TRAE CN | 账号菜单 `Check in` 黑按钮框 `(211,361)-(281,390)` 暗像素比 ≥0.40 | `(245,377)`；点后变灰才算 `DONE` |
+| TRAE CN | **v3 DOM 定位**（CDP 9228）：账号按钮＝两行文本且第二行是套餐名；菜单里须出现 `Daily check-in` | 只点精确文本 `Check in` 且未禁用；按钮变成 `Checked in` 才算 `DONE` |
 | Qoder CN | 权益中心卡片含 `100 Credits` **且**存在精确文本 `Claim` 且未禁用 | DOM click；点后复读卡片 |
 
 共同纪律：**按钮不在预期状态就 SKIP，绝不盲点坐标**（尤其 TRAE 菜单里
 `Upgrade Plan` / `Log Out` 就在附近）。
 
-### 8.3 两个真实故障与修法
+### 8.3 三个真实故障与修法
 
-**① TRAE 的 11.11 促销弹窗**
+**① TRAE 的 11.11 促销弹窗**（旧版像素方案时代，已被下面的 ③ 取代）
 `11.11 sale: Up to 30% off membership` 模态框盖住左下角账号区，
 点 `(101,766)` 完全无效 → 日志是 `SKIP - no black Check in button`。
 → 修法：先 `xdotool key Escape`，再用暗像素比检测黑横幅
@@ -342,6 +342,22 @@ Navidrome 常驻但 0 首，源目录已定位。用户明确「暂时不着急�
 
 🔴 **禁止对该 iframe target 调 `/json/close`**：实测会带崩 Qoder CN 主窗口，
 systemd 重启后登录态丢失。这条已写进脚本注释。
+
+**③ TRAE 自动升级 → 像素坐标一次性全废（11-27 ~ 12-04）**
+
+TRAE 从 `2.3.100185` **自动升级**到 `1.107.1`（新版 solo-lite 界面），还会弹
+「Upgrade Benefits」套餐模态。旧的像素 guard（账号区 `(101,766)`、`Check in`
+黑按钮框暗像素比 ≥0.40）全部失效，连续 8 天 `checkin_before=0.010 → SKIP`，
+而 systemd 每天显示 `Finished` —— **又是「退出码 0 但没领到」**。
+
+→ 修法（v3，`skills/oci-a1-ops/scripts/a1_checkin_trae.py`）：
+给 TRAE unit 加 `--remote-debugging-port=9228`，改用 DOM 精确文本定位 ——
+账号按钮是「两行文本且第二行是套餐名」，菜单里必须出现 `Daily check-in`
+才算打开成功；按钮文本恰为 `Check in` 且未禁用才点，变成 `Checked in` 才报 DONE。
+**菜单里 `Upgrade Plan` / `Log Out` 就在签到按钮上下，只按精确文本点。**
+
+> 教训：**任何靠坐标/像素的 guard 都会被客户端自动升级打穿**，而且失败时
+> 常常「优雅地 SKIP + 退出码 0」。DOM 精确文本 + 结果验证是唯一稳的组合。
 
 ### 8.4 登录态恢复
 

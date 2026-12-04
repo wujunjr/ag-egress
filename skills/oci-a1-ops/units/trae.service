@@ -1,0 +1,16 @@
+[Unit]
+Description=TRAE CN 24h client on Xvfb :99
+
+[Service]
+Type=simple
+Environment=DISPLAY=:99
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+# --remote-debugging-port=9228 added 2026-12-04: the check-in script locates
+# the account menu / "Check in" button by exact DOM text instead of pixel
+# coordinates, because TRAE auto-upgrades and invalidates hardcoded positions.
+ExecStart=/usr/share/trae-cn/trae-cn --ozone-platform=x11 --no-sandbox --remote-debugging-port=9228
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
