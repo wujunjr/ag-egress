@@ -107,12 +107,42 @@ if (Get-NetTCPConnection -LocalPort $sockPort -State Listen -ErrorAction Silentl
 }
 
 # ---------------------------------------------------------------
-# [C] DLL hook
-#     An Antigravity update wipes resources\bin and silently removes the hook.
+# [C] Proxy mechanism -- VERSION-ADAPTIVE (2026-12-13)
+#     v2.39.0 fixed the Go language_server ignoring the OS system proxy.
+#       native (>=2.39): system proxy is enough; DLL not needed.
+#       hook   (<2.39): version.dll must be deployed; a client update wipes it.
+#     Ask antigravity-proxy-mode.ps1 instead of hardcoding an assumption.
 # ---------------------------------------------------------------
+$modeOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'antigravity-proxy-mode.ps1') 2>$null) -join ' '
+$modeTok = ($modeOut -split '\s+')[0]
+$verTok  = ($modeOut -split '\s+')[1]
+if (-not $modeTok) { $modeTok = 'unknown' }
+if (-not $verTok)  { $verTok = '-' }
+
 $dll = 'C:\Users\john\AppData\Local\Programs\antigravity\resources\bin\version.dll'
-if (Test-Path $dll) { Emit "    [C] version.dll hook          : deployed" }
-else { Emit "    [C] version.dll hook          : MISSING - language_server bypasses proxy"; $pass = $false }
+$dllHere = Test-Path $dll
+
+if ($modeTok -eq 'native') {
+    Emit "    [C] Antigravity $verTok           : native system proxy (v2.39+)"
+    Emit "        version.dll hook          : not needed (DLL files kept for rollback)"
+    # On native mode the meaningful check is: is the Windows system proxy
+    # actually pointing at mihomo? Read HKCU (same key system-proxy.ps1 sets).
+    $sp = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    if ($sp -and $sp.ProxyEnable -eq 1 -and $sp.ProxyServer -match '7897') {
+        Emit "        OS system proxy           : ON -> 127.0.0.1:7897  OK"
+    } else {
+        Emit "        OS system proxy           : NOT set to 127.0.0.1:7897"
+        Emit "                                   -> run system-proxy.ps1 enable (start bat does this)"
+        $pass = $false
+    }
+} elseif ($modeTok -eq 'none') {
+    Emit "    [C] Antigravity               : not installed - system proxy only (fine)"
+} else {
+    # hook / unknown -> fail safe: require the DLL, as before.
+    Emit "    [C] Antigravity $verTok           : legacy hook mode"
+    if ($dllHere) { Emit "    [C] version.dll hook          : deployed" }
+    else { Emit "    [C] version.dll hook          : MISSING - language_server bypasses proxy"; $pass = $false }
+}
 
 # ---------------------------------------------------------------
 # [D] Cloud Code reachability. Expected 401. This is a LINK test only.

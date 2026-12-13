@@ -2,9 +2,15 @@
 
 **让 Google Antigravity 在网络受限地区正常工作。**
 
-Self-hosted egress for Google Antigravity: a Windows client (DLL hook + local proxy) plus a
-VPS you control. The client makes `language_server.exe` send its traffic through your own
-server, so Google sees a US egress IP instead of a blocked region.
+Self-hosted egress for Google Antigravity: a local proxy plus a VPS you control. The client
+makes `language_server.exe` send its traffic through your own server, so Google sees a US
+egress IP instead of a blocked region.
+
+> **v2.39+ needs no DLL injection** (2026-12-08). Google fixed the Go `language_server`
+> ignoring the OS system proxy; the Windows system proxy is now honoured natively. This repo
+> therefore selects the mechanism **by detected product version**: v2.39+ uses the system
+> proxy alone, older installs keep the `version.dll` (MinHook) workaround. The DLL is kept
+> in the repo for rollback / gradual rollout — nothing is deleted. See §2 and §4.
 
 > ⚠️ **This is not a public proxy service.** There is no shared server here. You need your
 > own VPS (Oracle Cloud free tier works) and your own credentials. The repo ships the client
@@ -40,7 +46,8 @@ HTTP 400 FAILED_PRECONDITION: User location is not supported for the API use.
 ```
   language_server.exe  (Antigravity 的语言服务器)
         │
-        │  version.dll   ← MinHook 钩 Winsock，仅对目标进程生效
+        │  ① v2.39+：Windows 系统代理（原生支持，无需注入）
+        │  ② ≤2.38 ：version.dll ← MinHook 钩 Winsock，仅对目标进程生效
         ▼
   mihomo  127.0.0.1:7897            ← 规则分流（国内直连 / 其余走隧道）
         │
@@ -54,6 +61,18 @@ HTTP 400 FAILED_PRECONDITION: User location is not supported for the API use.
         └─ 兜底：mihomo 内 ss2022 / TCP 443（慢很多，但 hy2 挂掉时不断网）
 ```
 
+**为什么有两条入口**：`language_server` 是 Go 程序。旧版只读代理**环境变量**、忽略
+Windows 系统代理，所以只能靠 DLL 钩 Winsock 强行改道。官方 v2.39.0 修复了这一点
+（changelog 原文：*"Fixed an issue where sign-in and backend requests on Windows and
+macOS ignored OS system proxy settings and timed out unless proxy environment variables
+were set."*）。此后设一次系统代理即可，DLL 不再是必需。脚本按 `Antigravity.exe` 的产品
+版本号自动选择，不用你手动判断。注意 `resources/app/version` 是 Electron 版本，不是产品
+版本——探测用的是 exe 的 `FileVersion`。
+
+> **升级到 v2.39+ 后**：系统代理必须在启动 Antigravity **之前**设好（`start-ag-proxy.bat`
+> 会做）。[C] 段会显示 `native system proxy`，[D]/[E] 判据不变。DLL 仍留在
+> `ag-proxy-dll/`，万一某台机器没收到灰度更新、需要回退时可直接用。
+
 **为什么主力是 Hysteria2**：同机同分钟、同一个 10 MB 文件实测 —— ss2022/TCP443 只有
 9–16 KB/s（被 RTT 600 ms × 64 KB 窗口卡死，再加 1.8% 丢包），Hysteria2 跑到 **1.65 MB/s**。
 QUIC 的接收窗口不受这个限制。旧的 ss2022 节点保留在 fallback 组里当兜底。
@@ -65,6 +84,7 @@ QUIC 的接收窗口不受这个限制。旧的 ss2022 节点保留在 fallback 
 ### 前提
 
 - **x64 Windows 10 / 11**，PowerShell 5.1（系统自带）
+- Antigravity **任意版本**都行：v2.39+ 走系统代理，≤2.38 自动用 DLL hook（脚本按版本选）
 - 一个已经部署好的 VPS（见 §5），或别人的服务端 + 凭据
 - **Cloudflare WARP 必须关闭**（或用 `warp-cli tunnel ip add <VPS_IP>` 把 VPS 排除出隧道）
 - 端口 `7897` / `7898` / `7899` 空闲
@@ -99,7 +119,7 @@ start-ag-proxy.bat
 用完双击 `stop-ag-proxy.bat`。
 
 > 除了 `setup.ps1` 之外没有别的安装步骤 —— 依赖的 mihomo 内核、hysteria 客户端、GeoIP 数据
-> 和 DLL 都已经在仓库里，不需要另外下载。
+> 和 DLL（旧版才用）都已经在仓库里，不需要另外下载。
 
 ---
 
@@ -110,6 +130,8 @@ start-ag-proxy.bat
 - `[A]` WARP 状态 —— 好状态是 `Disconnected`（`Get-Service` 会误报，脚本问的是 `warp-cli`）
 - `[B]` mihomo 在听 7897
 - `[B2]` hysteria 在听 7899
+- `[C]` 代理机制 —— 按版本显示：`native system proxy`（v2.39+，并核对系统代理指向 7897）
+  或 `legacy hook mode` + DLL 是否部署（≤2.38）。版本探测失败时**回退到 hook**（安全侧）
 - `[D]` Cloud Code 端点 —— **`401` 只代表链路通，不代表地区检查通过**
 - ★ `[E]` **隧道出口国家** —— 这才是有意义的前置判据，必须 **不是 CN**
 - `[F]` 直连对照 —— 通常是 CN，用来证明隧道确实改变了出口
@@ -146,12 +168,13 @@ start-ag-proxy.bat            起：hysteria → mihomo → 自检 → 系统代
 stop-ag-proxy.bat             停
 fix-network.bat               ★ 开机后网络不通时双击它
 setup.ps1                     ★ 首次配置：生成含凭据的本地配置
+antigravity-proxy-mode.ps1    版本探测：决定用系统代理还是 DLL hook
 ag-proxy-check.ps1            六段自检
 system-proxy.ps1              系统代理开/关（HKCU）
 system-proxy-autoclean.ps1    重启后自动撤销系统代理
 net-rescue.ps1                fix-network.bat 的本体
 
-ag-proxy-dll/                 version.dll（Winsock 钩子）+ config.json
+ag-proxy-dll/                 version.dll（Winsock 钩子）+ config.json —— 仅 ≤2.38 注入；留档不删
 mihomo/                       mihomo 内核 + GeoIP 数据 + config.example.yaml
 hy2/                          hysteria.exe + client.example.yaml
 oci-egress/                   服务端部署与重建脚本
@@ -187,6 +210,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File _tools\build-usb-package.ps1
 | 到 VPS 的 443 全超时，但 22 能连 | WARP。`warp-cli status`，断开或把 VPS 加进 Exclude |
 | 能连但极慢 | 看 `[B2]`：hy2 没起来就退回 ss 兜底了（慢 100 倍） |
 | `[0/4]` 显示 `[SKIP]` | 没装 Antigravity。**不是错误** —— 此时它就是普通系统代理 |
+| 升级到 v2.39+ 后仍 400 | `[C]` 应显示 `native`。若显示 `legacy hook mode`，说明版本探测读到旧 exe；确认已完全重启 Antigravity、`Antigravity.exe` 的 FileVersion ≥ 2.39 |
+| 升级后 `[C] OS system proxy` 报错 | 系统代理没指向 7897 —— 重跑 `start-ag-proxy.bat`（它会调 `system-proxy.ps1 enable`） |
 | 改了服务器 IP 后全挂 | `mihomo/config-proxy.yaml` 的 `server` 和 `hy2/client.yaml` 的 `server` 都要改 |
 
 ### 三态诊断（连不上时分辨是哪一层）
@@ -207,6 +232,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File _tools\build-usb-package.ps1
   如果你 fork 了这个仓库，**不要把自己的配置提交上去**。
 - `ag-proxy-dll/version.dll` 是一个 MinHook 编译产物（**本仓库不含其源码**），只注入
   `language_server.exe` / `agy.exe` 等目标进程，作用是让这些进程的 socket 走本地代理。
+  **v2.39+ 不再注入**（系统代理已够用）；保留仅为旧版与灰度未覆盖的机器回退。
   杀软可能报毒 —— 这是二进制注入类工具的常态，请自行判断是否接受。
 - 这套方案依赖**你自己的** VPS 与**你自己的** Google 账号。请遵守你所在地的法律法规，
   以及 Google 的服务条款。作者不对使用后果承担任何责任。

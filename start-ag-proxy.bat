@@ -149,10 +149,34 @@ echo   [ERROR] hysteria config not found: %HYCONF%
 goto :fail
 :deps_ok
 
-echo   [0/4] checking DLL hook ...
-REM  Antigravity is a per-user install. If it is not on this machine there is
-REM  nothing to hook, and that is NOT an error -- the package still works as a
-REM  plain system proxy for browsers. Skip instead of printing a scary [ERROR].
+echo   [0/4] checking Antigravity proxy mode ...
+REM  ---------------------------------------------------------------
+REM  VERSION-ADAPTIVE (2026-12-13). Antigravity v2.39.0 fixed the Go
+REM  language_server ignoring the OS system proxy (official changelog:
+REM  "sign-in and backend requests ... ignored OS system proxy settings").
+REM  On v2.39+ the system proxy set at [3/4] is enough -> NO DLL injection.
+REM  On older installs the hook is still required -> keep deploying it.
+REM  The DLL directory is KEPT (not deleted) for rollback / gradual rollout.
+REM
+REM  antigravity-proxy-mode.ps1 prints "hook 2.38.0" / "native 2.39.0" etc.
+REM ---------------------------------------------------------------
+REM  ps1 prints two bare tokens, e.g. "native 2.39.0".
+REM  Single-level for /f block is fine (projects warns about NESTED blocks).
+REM  Do NOT use "do set A & set B": the & detaches from the loop and %%B
+REM  would not expand -- a classic silent batch trap.
+set "AGMODE=unknown"
+set "AGVER=-"
+for /f "tokens=1,2" %%A in ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\antigravity-proxy-mode.ps1"') do (
+    set "AGMODE=%%A"
+    set "AGVER=%%B"
+)
+echo         Antigravity %AGVER% - proxy mode: %AGMODE%
+
+if "%AGMODE%"=="native" goto :dll_native
+if "%AGMODE%"=="none" goto :dll_skip
+
+REM  hook / unknown -> legacy path. Antigravity is a per-user install; if it
+REM  is not on this machine there is nothing to hook (see :dll_skip).
 if not defined DLLDIR goto :dll_skip
 
 REM  An Antigravity update wipes resources\bin and silently removes the hook.
@@ -162,6 +186,12 @@ if not exist "%DLLSRC%\version.dll" goto :dll_nosrc
 if not exist "%DLLDIR%\version.dll" goto :dll_copy
 if not exist "%DLLDIR%\config.json" goto :dll_copy
 goto :dll_check
+
+:dll_native
+echo         v2.39+ reads the OS system proxy natively - DLL hook not used.
+echo         Relying on system-proxy.ps1 -^> 127.0.0.1:7897 (enabled at [3/4]).
+echo         (DLL files already in resources\bin are harmless; they are left alone.)
+goto :dll_done
 
 :dll_copy
 echo         hook missing - Antigravity update wiped it - redeploying
