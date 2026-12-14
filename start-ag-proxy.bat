@@ -336,10 +336,17 @@ echo                after the next reboot if the network looks dead.
 
 echo         enabling Windows system proxy -> 127.0.0.1:%PORT%  (so browsers route through it too)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\system-proxy.ps1" enable
-if errorlevel 1 (
-    echo         [WARN] system proxy not enabled. Browsers won't go through mihomo.
-    echo         Antigravity still works (DLL hook talks to 127.0.0.1:7897 directly).
-)
+if errorlevel 1 goto :proxy_warn
+goto :proxy_ok
+:proxy_warn
+echo         [WARN] system proxy not enabled. Browsers won't go through mihomo.
+if not "%AGMODE%"=="native" goto :proxy_warn_hook
+echo         v2.39+ NEEDS the system proxy - no DLL hook to fall back on.
+echo         Enable it manually: powershell -File system-proxy.ps1 enable
+goto :proxy_ok
+:proxy_warn_hook
+echo         Legacy hook mode: Antigravity still works (DLL talks to 7897 directly).
+:proxy_ok
 
 echo.
 echo   [4/4] done

@@ -125,15 +125,18 @@ $dllHere = Test-Path $dll
 if ($modeTok -eq 'native') {
     Emit "    [C] Antigravity $verTok           : native system proxy (v2.39+)"
     Emit "        version.dll hook          : not needed (DLL files kept for rollback)"
-    # On native mode the meaningful check is: is the Windows system proxy
-    # actually pointing at mihomo? Read HKCU (same key system-proxy.ps1 sets).
+    # INFO ONLY -- NEVER a FAIL. start-ag-proxy.bat runs this self-check at
+    # [3/4] and enables the system proxy only AFTER it returns. So at check
+    # time the proxy is EXPECTED to be unset; flagging FAIL here produced a
+    # false RESULT=FAIL on 2026-12-14. Link proof comes from [D]/[E], which
+    # use socks5h:// straight to mihomo and do not depend on the system proxy;
+    # the final verdict is always a credentialed prompt in Antigravity.
     $sp = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
     if ($sp -and $sp.ProxyEnable -eq 1 -and $sp.ProxyServer -match '7897') {
-        Emit "        OS system proxy           : ON -> 127.0.0.1:7897  OK"
+        Emit "        OS system proxy           : ON -> 127.0.0.1:7897  (Antigravity will use it)"
     } else {
-        Emit "        OS system proxy           : NOT set to 127.0.0.1:7897"
-        Emit "                                   -> run system-proxy.ps1 enable (start bat does this)"
-        $pass = $false
+        Emit "        OS system proxy           : not set yet - start bat enables it after this check"
+        Emit "                                   (if run directly: powershell -File system-proxy.ps1 enable)"
     }
 } elseif ($modeTok -eq 'none') {
     Emit "    [C] Antigravity               : not installed - system proxy only (fine)"
